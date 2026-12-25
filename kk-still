@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""kk-still: installs, checks and removes "Current Frame as Still" for the Kinoklip Flatpak.
+
+The Kinoklip installation is never changed. Three things are added, all outside it:
+
+  1. the script plugin local.still-export, with Kinoklip's own `plugin install`;
+  2. the Qt module, in ~/.local/share/kinoklip-still-export;
+  3. two environment variables in the Flatpak override of this user, which load the module.
+"""
+
+import argparse
+import configparser
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+APP = "org.kinoklip.Kinoklip"
+PLUGIN = "local.still-export"
+MODULE_KEY = "kkstillexport"
+HERE = Path(__file__).resolve().parent
+HOME = Path.home()
+TARGET = HOME / ".local/share/kinoklip-still-export"
+COMMAND = HOME / ".local/bin/kk-still"
+FLATPAK_USER = Path(os.environ.get("FLATPAK_USER_DIR") or HOME / ".local/share/flatpak")
+OVERRIDE = FLATPAK_USER / "overrides" / APP
+STATE = HOME / ".var/app" / APP / "data/kinoklip-still-export"
+GENERIC, PLUGIN_PATH = "QT_QPA_GENERIC_PLUGINS", "QT_PLUGIN_PATH"
+REQUIRED = {"session.info": set(), "frame.export": {"at", "file"}}
+
+
+class Problem(Exception):
+    pass
+
+
+def run(*args, check=True):
+    p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise Problem("%s\n%s" % (" ".join(args), (p.stderr or p.stdout).strip()))
+    return p.stdout
+
+
+def kinoklip(*args):
+    """A Kinoklip command, without our variables: it must work when the module is the problem."""
+    out = run("flatpak", "run", "--env=%s=" % GENERIC, APP, *args, "--json")
+    line = next((l for l in reversed(out.splitlines()) if l.startswith("{")), "{}")
+    reply = json.loads(line)
+    if reply.get("ok") is False:
+        raise Problem("kinoklip %s: %s" % (" ".join(args), reply["error"]["message"]))
+    return reply.get("result", reply)
+
+
+def keyfile(text):
+    c = configparser.ConfigParser(interpolation=None, delimiters=("=",), comment_prefixes=("#",), strict=False)
+    c.optionxform = str
+    c.read_string(text)
+    return c
+
+
+def base_plugin_path():
+    """QT_PLUGIN_PATH as the sandbox has it without us: the application's, else the runtime's."""
+    app = keyfile(run("flatpak", "info", "-m", APP))
+    runtime = keyfile(run("flatpak", "info", "-m", app["Application"]["runtime"]))
+    for metadata in (app, runtime):
+        value = metadata.get("Environment", PLUGIN_PATH, fallback="")
+        if value:
+            return value
+    return ""
+
+
+def override():
+    return keyfile(OVERRIDE.read_text() if OVERRIDE.exists() else "")
+
+
+def set_override(values):
+    """Writes (or, with None, removes) variables of the override; everything else in it stays."""
+    c = override()
+    if not c.has_section("Environment"):
+        c.add_section("Environment")
+    for key, value in values.items():
+        if value is None:
+            c.remove_option("Environment", key)
+        else:
+            c.set("Environment", key, value)
+    if not c.options("Environment"):
+        c.remove_section("Environment")
+    if not c.sections():
+        OVERRIDE.unlink(missing_ok=True)
+        return
+    OVERRIDE.parent.mkdir(parents=True, exist_ok=True)
+    part = OVERRIDE.with_suffix(".kk-still")
+    with open(part, "w") as f:
+        c.write(f, space_around_delimiters=False)
+    os.replace(part, OVERRIDE)
+
+
+def wanted():
+    base = base_plugin_path()
+    return {GENERIC: MODULE_KEY, PLUGIN_PATH: ":".join(filter(None, [base, str(TARGET / "qt-plugins")]))}
+
+
+def is_running():
+    """A window is open. A command that has just ended is still listed for a moment."""
+    for _ in range(8):
+        if APP not in run("flatpak", "ps", "--columns=application").split():
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def missing_api():
+    commands = {c["name"]: {p["name"] for p in c.get("parameters", [])}
+                for c in kinoklip("commands").get("commands", [])}
+    return [name for name, params in REQUIRED.items()
+            if name not in commands or params - commands[name]]
+
+
+def plugin():
+    found = [p for p in kinoklip("plugin", "list").get("plugins", []) if p.get("id") == PLUGIN]
+    return found[0] if found else None
+
+
+def last_start():
+    try:
+        return json.loads((STATE / "status.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def app_version():
+    for line in run("env", "LC_ALL=C", "flatpak", "info", APP).splitlines():
+        if line.strip().startswith("Version:"):
+            return line.split(":", 1)[1].strip()
+    return "?"
+
+
+def cmd_install(args):
+    if is_running():
+        raise Problem("Kinoklip is open: close it first.")
+    missing = missing_api()
+    if missing:
+        raise Problem("This Kinoklip has no compatible command %s: nothing was installed." % ", ".join(missing))
+    env = override()
+    other = env.get("Environment", GENERIC, fallback=MODULE_KEY)
+    path = env.get("Environment", PLUGIN_PATH, fallback="")
+    if other != MODULE_KEY or (path and str(TARGET) not in path):
+        raise Problem("The override %s already sets %s or %s for something else: nothing was installed."
+                      % (OVERRIDE, GENERIC, PLUGIN_PATH))
+    module = HERE / "build/libkkstillexport.so"
+    if not module.exists():
+        module = HERE / "qt-plugins/generic/libkkstillexport.so"
+    if not module.exists():
+        raise Problem("The module is not built: run qt-module/build.sh")
+
+    if HERE != TARGET:  # a complete copy, so nothing depends on the source folder
+        (TARGET / "qt-plugins/generic").mkdir(parents=True, exist_ok=True)
+        part = TARGET / "qt-plugins/libkkstillexport.part"
+        shutil.copyfile(module, part)
+        os.replace(part, TARGET / "qt-plugins/generic/libkkstillexport.so")
+        shutil.copytree(HERE / "script-plugin", TARGET / "script-plugin", dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(HERE / "kk-still", TARGET / "kk-still")
+        if (HERE / "README.md").exists():
+            shutil.copy(HERE / "README.md", TARGET / "README.md")
+        COMMAND.parent.mkdir(parents=True, exist_ok=True)
+        COMMAND.unlink(missing_ok=True)
+        COMMAND.symlink_to(TARGET / "kk-still")
+    kinoklip("plugin", "install", "--path", str(TARGET / "script-plugin"))
+    set_override(wanted())
+    (STATE / "attaching").unlink(missing_ok=True)
+    print("Installed for Kinoklip %s." % app_version())
+    p = plugin()
+    if not (p and p["enabled"]):
+        print("The plugin has a script, so Kinoklip keeps it switched off until you allow it:\n"
+              "  Workspace > Plugins… > tick “Current Frame as Still”")
+
+
+def cmd_status(args):
+    problems = []
+    print("Kinoklip            %s" % app_version())
+    missing = missing_api()
+    print("Commands            %s" % ("compatible" if not missing else "INCOMPATIBLE: " + ", ".join(missing)))
+    if missing:
+        problems.append("Kinoklip changed the commands this relies on; the export refuses to run.")
+    p = plugin()
+    print("Script plugin       %s" % ("not installed" if not p else
+                                      "%s, %s" % (p.get("version", "?"), "on" if p["enabled"] else "off")))
+    if not p:
+        problems.append("The plugin is not installed: kk-still install")
+    elif not p["enabled"]:
+        problems.append("Switch the plugin on in Kinoklip: Workspace > Plugins…")
+    module = TARGET / "qt-plugins/generic/libkkstillexport.so"
+    env = override()
+    values = {k: env.get("Environment", k, fallback=None) for k in (GENERIC, PLUGIN_PATH)}
+    loaded = module.exists() and values == wanted()
+    print("File > Export item  %s" % ("set up" if loaded else "not set up"))
+    if not loaded:
+        problems.append("The module or its override is missing or out of date: kk-still install")
+    start = last_start()
+    if start:
+        print("Last start          %s (%s), Kinoklip %s, Qt %s, %s"
+              % (start["state"], start["detail"], start["kinoklip"], start["qt"], start["time"]))
+        if start["state"] == "native":
+            problems.append("Kinoklip has its own command now: kk-still uninstall")
+        elif start["state"] != "attached":
+            problems.append("The menu entry was not added; Workspace > Scripts still has the export.")
+    for line in problems:
+        print("! " + line)
+    return 1 if problems else 0
+
+
+def cmd_uninstall(args):
+    if is_running():
+        raise Problem("Kinoklip is open: close it first.")
+    set_override({GENERIC: None, PLUGIN_PATH: None})
+    if plugin():
+        kinoklip("plugin", "uninstall", "--id", PLUGIN)
+    if COMMAND.is_symlink() and TARGET in COMMAND.resolve().parents:
+        COMMAND.unlink()
+    shutil.rmtree(TARGET, ignore_errors=True)
+    if not args.keep_settings:
+        shutil.rmtree(STATE, ignore_errors=True)
+    print("Removed. Kinoklip is as it was; exported pictures and projects were not touched.")
+
+
+def cmd_reset(args):
+    (STATE / "attaching").unlink(missing_ok=True)
+    print("The module will try again at the next start.")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="kk-still", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("install", help="install or repair (also after an update, if status says so)")
+    sub.add_parser("status", help="check everything; exit code 1 when something needs attention")
+    off = sub.add_parser("uninstall", help="remove everything this added")
+    off.add_argument("--keep-settings", action="store_true", help="keep shortcut, folder and format")
+    sub.add_parser("reset", help="allow the module again after the crash guard switched it off")
+    args = parser.parse_args()
+    try:
+        return globals()["cmd_" + args.command](args) or 0
+    except Problem as e:
+        print("kk-still: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

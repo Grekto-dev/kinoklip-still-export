@@ -1,0 +1,19 @@
+{
+  "id": "local.still-export",
+  "name": "Current Frame as Still",
+  "version": "1.0.0",
+  "author": "Pedro (local customisation)",
+  "license": "GPL-3.0-or-later",
+  "description": "Exports the timeline frame at the playhead as a picture, at timeline resolution, with every track, effect, grade and title. Reads the project, never changes it.",
+  "api": 1,
+  "permissions": ["project.read", "files.write", "processes"],
+  "scripts": [
+    {
+      "id": "current_frame_as_still",
+      "name": "Current Frame as Still…",
+      "description": "Saves the timeline frame at the playhead as a picture",
+      "file": "still_export.py",
+      "permissions": ["project.read", "files.write", "processes"]
+    }
+  ]
+}
