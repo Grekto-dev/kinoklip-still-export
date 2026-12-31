@@ -1,85 +1,85 @@
-# Current Frame as Still para o Kinoklip
+# Current Frame as Still for Kinoklip
 
-Adiciona **File → Export → Current Frame as Still…** ao Kinoklip instalado por Flatpak. Exporta o frame do playhead como imagem, na resolução da timeline, com todas as faixas, efeitos, correções de cor, transformações e títulos.
+Adds **File → Export → Current Frame as Still…** to the Flatpak build of Kinoklip. It exports the frame under the playhead as a picture, at timeline resolution, with every track, effect, colour grade, transform and title.
 
-O Kinoklip não é modificado nem recompilado. As atualizações oficiais (`flatpak update`) continuam normais.
+Kinoklip itself is not modified or rebuilt. Official updates (`flatpak update`) keep working as usual.
 
-## Uso
+## Usage
 
 - **Menu:** File → Export → Current Frame as Still…
-- **Atalho:** campo *Shortcut* na própria janela. Ele é gravado ao fechar a janela, mesmo com Cancelar. Teclas já usadas por outro comando são recusadas, com o nome do comando.
-- **Formatos:** PNG e TIFF (sem perdas) e JPEG (qualidade ajustável).
-- **Transparência:** áreas vazias saem pretas, como no viewer. A opção *Keep transparency* aparece quando o frame tem transparência.
-- Pasta, formato e atalho são lembrados. O nome sugerido usa a timeline e o timecode da tela.
-- Se a timeline estiver tocando, a reprodução para e o frame é exportado.
+- **Shortcut:** set in the *Shortcut* field of the window itself. It is saved when the window closes, even on Cancel. A key already used by another command is refused, and the window names that command.
+- **Formats:** PNG and TIFF (lossless), and JPEG (adjustable quality).
+- **Transparency:** empty areas come out black, as in the viewer. The *Keep transparency* option appears when the frame has transparent areas.
+- The folder, format and shortcut are remembered. The suggested file name uses the timeline name and the timecode shown on screen.
+- If the timeline is playing, playback stops and the frame is exported.
 
-O atalho não aparece em Keyboard Shortcuts do Kinoklip, porque essa lista não aceita comandos externos.
+The shortcut does not appear in Kinoklip's Keyboard Shortcuts list, because that list does not accept external commands.
 
-## Manutenção
+## Maintenance
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `kk-still status` | Confere versão, comandos, plugin, módulo e o último início. Código 1 se algo pede atenção |
-| `kk-still install` | Instala ou repara. Pode ser repetido |
-| `kk-still uninstall` | Remove tudo. `--keep-settings` preserva atalho, pasta e formato |
-| `kk-still reset` | Religa o módulo depois que a proteção contra travamento o desligou |
+| `kk-still status` | Checks the Kinoklip version, the commands, the plugin, the module and the last start. Exit code 1 if something needs attention |
+| `kk-still install` | Installs or repairs. Safe to run again |
+| `kk-still uninstall` | Removes everything. `--keep-settings` keeps the shortcut, folder and format |
+| `kk-still reset` | Re-enables the module after the crash guard switched it off |
 
-Feche o Kinoklip antes de `install` e `uninstall`.
+Close Kinoklip before running `install` or `uninstall`.
 
-**Depois de uma atualização do Kinoklip não é preciso fazer nada.** Se algo mudar, o próprio Kinoklip mostra um aviso ao abrir.
+**After a Kinoklip update, nothing needs to be done.** If something changed, Kinoklip itself shows a notice when it opens.
 
-Só para desligar sem remover: desmarque o plugin em Workspace → Plugins….
+To switch it off without removing it: untick the plugin in Workspace → Plugins….
 
-## Arquitetura
+## Architecture
 
-1. **Plugin de script `local.still-export`** (`script-plugin/`): usa a API oficial de plugins (`api: 1`). Chama `session.info` (posição do playhead) e `frame.export` (renderização), os mesmos comandos da CLI e do MCP. Só lê o projeto. Sozinho, já funciona em Workspace → Scripts, em PNG.
-2. **Módulo Qt `kkstillexport`** (`qt-module/`): plugin "generic" do Qt, feito só com API pública do Qt. Põe o item no menu, cuida do atalho e mostra a janela. Não chama código C++ do Kinoklip: acha os menus pelos identificadores dos comandos.
-3. **Override do Flatpak** deste usuário: `QT_QPA_GENERIC_PLUGINS` e `QT_PLUGIN_PATH` carregam o módulo. O valor original de `QT_PLUGIN_PATH` é mantido no início.
+1. **Script plugin `local.still-export`** (`script-plugin/`): uses the official plugin API (`api: 1`). It calls `session.info` (playhead position) and `frame.export` (rendering), the same commands the CLI and MCP server offer. It only reads the project. On its own, it already works from Workspace → Scripts, as PNG.
+2. **Qt module `kkstillexport`** (`qt-module/`): a Qt "generic" plugin built only with public Qt API. It adds the menu entry, handles the shortcut and shows the window. It does not call any Kinoklip C++ code: it finds the menus by command identifiers.
+3. **Flatpak override** for this user: `QT_QPA_GENERIC_PLUGINS` and `QT_PLUGIN_PATH` load the module. The original `QT_PLUGIN_PATH` value is kept at the start.
 
-A exportação roda dentro da janela aberta de propósito. Pela CLI sem tela, o Kinoklip renderiza na CPU e pula efeitos que exigem GPU, como o Vignette.
+The export runs inside the open window on purpose. From the CLI without a display, Kinoklip renders on the CPU and skips GPU-only effects such as Vignette.
 
-### O que acontece quando o Kinoklip muda
+### What happens when Kinoklip changes
 
-| Situação | Comportamento |
+| Situation | Behaviour |
 |---|---|
-| Ganha um comando próprio equivalente | O item não é adicionado, um aviso sugere `kk-still uninstall` |
-| Menus irreconhecíveis | Nada é adicionado, um aviso indica o menu Scripts |
-| `session.info` ou `frame.export` incompatíveis | A exportação se recusa, com a causa. `install` também recusa |
-| Um comando novo usa a mesma tecla | O comando do Kinoklip fica com ela |
-| Módulo ausente ou corrompido, ou Qt 7 | O Qt ignora o módulo e o Kinoklip abre normalmente |
-| O app cai enquanto o item é adicionado | O módulo fica desligado naquela versão até `kk-still reset` |
+| Kinoklip gains an equivalent command of its own | The entry is not added; a notice suggests `kk-still uninstall` |
+| Menus are not recognised | Nothing is added; a notice points to the Scripts menu |
+| `session.info` or `frame.export` incompatible | The export refuses to run and says why; `install` refuses too |
+| A new command uses the same key | Kinoklip's own command keeps the key |
+| Module missing or corrupt, or Qt 7 | Qt ignores the module and Kinoklip starts normally |
+| The app crashes while the entry is being added | The module stays off for that version until `kk-still reset` |
 
-O reconhecimento de um comando nativo é por nome (still, ou exportar/salvar frame/imagem no menu Export). Um nome muito diferente não seria detectado, e os dois itens conviveriam.
+A native command is recognised by name (a "still" command, or an export/save of frame/image in the Export menu). A name that is very different would not be detected, and both entries would coexist.
 
-## Arquivos
+## Files
 
-| Caminho | Conteúdo |
+| Path | Contents |
 |---|---|
-| `/media/pedro/HDD/Projetos/Kinoklip/kinoklip-still-export/` | Código-fonte, testes, este documento |
-| `/home/pedro/.local/share/kinoklip-still-export/` | Cópia instalada, independente do HDD |
-| `/home/pedro/.local/bin/kk-still` | Link para o gerenciador |
-| `/home/pedro/.local/share/flatpak/overrides/org.kinoklip.Kinoklip` | As duas variáveis |
-| `/home/pedro/.var/app/org.kinoklip.Kinoklip/data/kinoklip/Kinoklip/plugins/local.still-export/` | Plugin instalado pelo Kinoklip |
+| `/media/pedro/HDD/Projetos/Kinoklip/kinoklip-still-export/` | Source, tests, this document |
+| `/home/pedro/.local/share/kinoklip-still-export/` | Installed copy, independent of the HDD |
+| `/home/pedro/.local/bin/kk-still` | Link to the manager |
+| `/home/pedro/.local/share/flatpak/overrides/org.kinoklip.Kinoklip` | The two environment variables |
+| `/home/pedro/.var/app/org.kinoklip.Kinoklip/data/kinoklip/Kinoklip/plugins/local.still-export/` | Plugin installed by Kinoklip |
 | `/home/pedro/.var/app/org.kinoklip.Kinoklip/data/kinoklip-still-export/` | `settings.ini`, `status.json`, `still-export.log` |
 
-No `Kinoklip.conf` só entra a chave que o próprio Kinoklip grava ao ligar um plugin.
+The only key added to `Kinoklip.conf` is the one Kinoklip writes itself when a plugin is switched on.
 
-## Limitações
+## Limitations
 
-- 8 bits por canal: é o que `frame.export` entrega.
-- `QT_PLUGIN_PATH` no override tem precedência sobre o do aplicativo. Se uma versão futura mudar esse valor, `kk-still status` acusa e `kk-still install` corrige.
-- Vale para o Flatpak deste usuário. AppImage e outras instalações não são cobertas.
-- Os textos da janela estão em inglês, como a interface do Kinoklip.
+- 8 bits per channel: that is what `frame.export` delivers.
+- The `QT_PLUGIN_PATH` in the override takes precedence over the application's. If a future version changes that value, `kk-still status` reports it and `kk-still install` fixes it.
+- Only covers the Flatpak installation of the user who installed it. AppImage and other installations are not covered.
+- Window texts are in English, like Kinoklip's interface.
 
-## Compilar e testar
+## Build and test
 
 ```sh
-sh qt-module/build.sh     # sem root; baixa os cabeçalhos do Qt 6.4 com apt-get download
+sh qt-module/build.sh     # no root needed; fetches Qt 6.4 headers with apt-get download
 ./kk-still install
 ```
 
-O módulo usa o Qt 6.4 de propósito: o Qt aceita plugins compilados com uma versão 6.x anterior à dele, então não é preciso recompilar quando o runtime avança dentro do Qt 6.
+The module is built against Qt 6.4 on purpose: Qt accepts plugins built against an earlier 6.x release, so no rebuild is needed when the runtime moves forward within Qt 6.
 
-`tests/gui_test.py` dirige o Kinoklip real num perfil descartável, num Xephyr em `:9`, e compara os pixels com um render da página Deliver. Precisa de Xephyr, metacity, python-xlib, numpy e Pillow, do projeto de teste e do render de referência em `$T` (veja `tests/env.sh`).
+`tests/gui_test.py` drives the real Kinoklip in a throwaway profile, on a nested Xephyr server on `:9`, and compares pixels against a render from the Deliver page. It needs Xephyr, metacity, python-xlib, numpy and Pillow, plus the test project and the reference render in `$T` (see `tests/env.sh`).
 
-Licença: GPL-3.0-or-later, a mesma do Kinoklip.
+License: GPL-3.0-or-later, the same as Kinoklip.
